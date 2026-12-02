@@ -171,6 +171,18 @@ export function describeFolderError(raw: string): { title: string; action: strin
         "dort etwas zu löschen.",
     };
   }
+  // Syncthings eigene Datenbank (im App-Datenordner, unter Windows auf C:)
+  // braucht 1 % frei — sonst stoppt Syncthing ALLE Ordner, auf jedem Laufwerk
+  // (x3950, 02.12.2026: C: 9,3 GB frei von 1 TB).
+  if (/insufficient space.*database|database.*insufficient space/i.test(raw)) {
+    const lw = /\(([A-Za-z]:)\\/.exec(raw)?.[1] ?? (/Win/i.test(navigator.userAgent) ? "C:" : "das Systemlaufwerk");
+    return {
+      title: `${lw} ist voll — alle Ordner angehalten`,
+      action:
+        `Auf ${lw} liegt die Datenbank von syncomat; dort ist weniger als 1 % frei. Darum ist der Abgleich für alle Ordner angehalten, ` +
+        `auch für die auf anderen Laufwerken. Auf ${lw} Platz schaffen (am besten 50 GB) — dann läuft alles von selbst weiter, nichts geht verloren.`,
+    };
+  }
   if (/insufficient space|not enough free space|free space/i.test(raw)) {
     return {
       title: "Zu wenig Platz — Laden angehalten",
