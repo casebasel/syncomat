@@ -198,7 +198,7 @@ async function aboVorbereitenEinmal(
   const wurzel = projekteWurzel();
   if (!wurzel) throw new Error("Erst einen Ordner für Projekte wählen (auf dem Mac statt Laufwerk D:).");
   const ziel = wurzel + ordner;
-  let disk: { file_system: string; total_bytes: number };
+  let disk: { file_system: string; total_bytes: number; available_bytes: number };
   try {
     disk = await invoke("disk_info", { path: ziel });
   } catch {
@@ -207,6 +207,15 @@ async function aboVorbereitenEinmal(
   if (!aboDateisystemErlaubt(disk.file_system)) throw new Error(`${wurzel} ist ${disk.file_system || "unbekannt"} — nötig ist NTFS, APFS oder exFAT.`);
   const st = await invoke<string>("path_state", { path: ziel });
   if (st !== "fehlt" && st !== "leer") throw new Error(`${ziel} gibt es schon und ist nicht leer. Bitte umbenennen oder löschen.`);
+
+  // Platz ZUERST prüfen, bevor etwas angelegt wird (Mac 04.12.2026: 27 GB frei,
+  // Reserve 50 GB → Abo erschien kurz und verschwand wieder, das Angebot mit).
+  // Nur die Reserve: die Auswahl (ganz oder Teil) steht hier noch nicht fest;
+  // die genaue Prüfung mit der Grösse folgt in aboStarten.
+  {
+    const vorab = platzPruefung(disk.available_bytes, disk.total_bytes, 0);
+    if (!vorab.passt) throw new Error(vorab.text ?? "Zu wenig Platz.");
+  }
 
   onSchritt("Inhaltsverzeichnis holen …");
   if ((await getConfig(ep)).folders.some((f) => f.id === p.folderId)) {
@@ -253,7 +262,7 @@ async function aboVorbereitenEinmal(
     const dateienOben = oben.filter((e) => !e.ordner).reduce((a, e) => a + e.bytes, 0);
     return { ziel, totalBytes: disk.total_bytes, globalBytes, ordner, dateienOben, baum };
   } catch (e) {
-    await aboAbbrechen(ep, p.folderId, ziel, p.anbieter);
+    await aboAbbrechen(ep, p.folderId, ziel, p.anbieter, p.name);
     throw e instanceof Error ? e : new Error(String(e));
   }
 }
@@ -597,8 +606,12 @@ async function auswahlAendernEinmal(
 }
 
 /** Vorbereitung verwerfen: Ordner aus dem Abgleich, leeres Ziel wieder weg. */
-export async function aboAbbrechen(ep: Endpoint, folderId: string, ziel: string, anbieter: DeviceID[] = []): Promise<void> {
+export async function aboAbbrechen(ep: Endpoint, folderId: string, ziel: string, anbieter: DeviceID[] = [], name?: string): Promise<void> {
   await deleteFolder(ep, folderId).catch(() => {});
+  // Syncthing streicht das Angebot, sobald hier ein Ordner derselben ID
+  // angelegt war — bis zum nächsten Verbindungsaufbau. So lange gemerkt, damit
+  // das Projekt sichtbar und abonnierbar bleibt (Mac 04.12.2026).
+  if (name && anbieter.length > 0) gemerkteAngebote.set(folderId, { p: { folderId, name, anbieter }, bis: Date.now() + MERKEN_MS });
   await invoke("remove_unused_abo_dir", { path: ziel }).catch(() => {});
   // Angebot wieder sichtbar machen (siehe neuVerbinden).
   if (anbieter.length > 0) await neuVerbinden(ep, anbieter);
@@ -616,7 +629,7 @@ export async function abonnieren(
   try {
     await aboStarten(ep, p, v, [], rolle);
   } catch (e) {
-    await aboAbbrechen(ep, p.folderId, v.ziel, p.anbieter);
+    await aboAbbrechen(ep, p.folderId, v.ziel, p.anbieter, p.name);
     throw e;
   }
 }

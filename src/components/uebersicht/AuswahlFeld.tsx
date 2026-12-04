@@ -298,7 +298,7 @@ export function AuswahlFeld({
       try {
         hinweis = await aboStarten(ep, zeile.angebot, v, neu, rolle);
       } catch (e) {
-        await aboAbbrechen(ep, zeile.angebot.folderId, v.ziel, zeile.angebot.anbieter);
+        await aboAbbrechen(ep, zeile.angebot.folderId, v.ziel, zeile.angebot.anbieter, zeile.angebot.name);
         throw e;
       }
       return `Abonniert. Die Daten kommen jetzt vom NAS.${hinweis ? ` ${hinweis}` : ""}`;

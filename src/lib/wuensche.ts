@@ -331,7 +331,7 @@ async function ausfuehren(
   try {
     hinweis = await aboStarten(ep, p, v, w.auswahl, rolle);
   } catch (e) {
-    await aboAbbrechen(ep, p.folderId, v.ziel, p.anbieter);
+    await aboAbbrechen(ep, p.folderId, v.ziel, p.anbieter, p.name);
     throw e;
   }
   const t = w.auswahl.length === 0 ? "Abonniert (ganzes Projekt)." : `Abonniert (${w.auswahl.length} Ordner).`;
