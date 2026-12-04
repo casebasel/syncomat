@@ -53,7 +53,10 @@ export const RESERVE_ANTEIL = 0.1;
  * syncomat als minDiskFree auf jeden Abo-Ordner: Syncthing hält beim Laden an,
  * sobald weniger frei ist (Ordnerfehler, in status.json „error“). Dezimal-GB
  * wie Syncthings Einheit „GB“. (Bis v0.9.41: 2 GiB Arbeitsraum.) */
-export const RESERVE_FEST_GB = 50;
+// Mac 10 GB (Marlon 04.12.2026: MacBook mit 27 GB frei konnte gar nichts
+// abonnieren, auch kein leeres Projekt); Windows-Rechner weiter 50 GB.
+export const RESERVE_FEST_GB =
+  typeof navigator !== "undefined" && /Mac/i.test(navigator.userAgent) && !/Win/i.test(navigator.userAgent) ? 10 : 50;
 export const ARBEITSRAUM = RESERVE_FEST_GB * 1e9;
 export const ABO_MIN_DISK_FREE = { value: RESERVE_FEST_GB, unit: "GB" };
 

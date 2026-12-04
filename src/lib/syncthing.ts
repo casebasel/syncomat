@@ -187,7 +187,7 @@ export function describeFolderError(raw: string): { title: string; action: strin
     return {
       title: "Zu wenig Platz — Laden angehalten",
       action:
-        "Auf diesem Laufwerk sind weniger als 50 GB frei (feste Reserve). Syncthing lädt weiter, " +
+        `Auf diesem Laufwerk sind weniger als ${/Mac/i.test(navigator.userAgent) && !/Win/i.test(navigator.userAgent) ? 10 : 50} GB frei (feste Reserve). Syncthing lädt weiter, ` +
         "sobald Platz frei ist: Papierkorb leeren, Teile des Abos abwählen oder Daten verschieben.",
     };
   }
