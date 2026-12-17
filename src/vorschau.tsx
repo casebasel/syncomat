@@ -174,6 +174,26 @@ function Vorschau() {
           onEinstellungen={() => {}}
           onAbgleichen={() => {}}
           pruefe={false}
+          pruefErgebnis={
+            q.has("pruefung")
+              ? {
+                  zeit: Date.now(),
+                  fertig: true,
+                  ordner: 3,
+                  punkte: [
+                    { folderId: "a", ordner: "Präsentationen", wer: "hier", art: "ok", text: "vollständig" },
+                    { folderId: "a", ordner: "Präsentationen", wer: "NAS", art: "fehler", text: "übernimmt nichts mehr — 48 Datei(en), 1.6 GB von hier hängen (NAS voll?)" },
+                    { folderId: "a", ordner: "Präsentationen", wer: "i9", art: "laedt", text: "fehlen noch 48 Datei(en), 1.6 GB" },
+                    { folderId: "b", ordner: "PM_MEDITERRANEAN", wer: "hier", art: "ok", text: "vollständig" },
+                    { folderId: "b", ordner: "PM_MEDITERRANEAN", wer: "NAS", art: "ok", text: "hat alles von hier" },
+                    { folderId: "b", ordner: "PM_MEDITERRANEAN", wer: "x5950", art: "ok", text: "hat alles von hier" },
+                    { folderId: "c", ordner: "Plugins 5.6", wer: "hier", art: "ok", text: "vollständig" },
+                    { folderId: "c", ordner: "Plugins 5.6", wer: "x7950", art: "aus", text: "aus — nicht geprüft" },
+                  ],
+                }
+              : null
+          }
+          onPruefErgebnisZu={() => {}}
         />
       ) : q.has("ordner") ? (
         <OrdnerAnAlle

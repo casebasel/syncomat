@@ -4,6 +4,7 @@ import { papierkorbBelegung, papierkorbLeeren, type Belegung } from "../../lib/p
 import type { Spalte, Zeile, Zelle } from "../../lib/uebersicht";
 import type { UpdateState } from "../../lib/updater";
 import { compareVersions } from "../../lib/updateAll";
+import { zusammenfassung, type PruefArt, type PruefErgebnis, type PruefPunkt } from "../../lib/abgleichPruefung";
 
 // ── Start: der Stand auf einen Blick ─────────────────────────────
 //
@@ -37,7 +38,10 @@ const seit = (t: number) => {
 
 /** Kurztext, warum eine Zelle Aufmerksamkeit braucht (null = alles gut). */
 function problem(z: Zelle): string | null {
+  if (z.nasHaengt)
+    return `NAS übernimmt nichts — ${z.nasHaengt.dateien} Datei${z.nasHaengt.dateien === 1 ? "" : "en"} von hier hängen seit ${Math.round((Date.now() - z.nasHaengt.seit) / 60_000)} min`;
   if (z.zustand === "angehalten") return z.grund && z.grund !== "Pausiert" ? `angehalten — ${z.grund}` : "angehalten";
+  if (z.haengt) return `kommt seit ${Math.round((Date.now() - z.haengt) / 60_000)} min nicht voran`;
   if (z.konflikte) return `${z.konflikte} Konflikt${z.konflikte === 1 ? "" : "e"}`;
   if (z.dateifehler) return `${z.dateifehler} Datei${z.dateifehler === 1 ? "" : "en"} mit Fehler`;
   if (z.ungesichert) return `${z.ungesichert.anzahl} Datei${z.ungesichert.anzahl === 1 ? "" : "en"} nicht gesichert`;
@@ -68,6 +72,90 @@ const Zeichen = ({ art }: { art: "warn" | "ok" | "aus" }) => (
     }`}
   />
 );
+
+const RANG: Record<PruefArt, number> = { fehler: 3, laedt: 2, aus: 1, ok: 0 };
+const FARBE: Record<PruefArt, string> = {
+  fehler: "bg-[var(--sm-rot)]",
+  laedt: "bg-[var(--sm-blau)]",
+  aus: "border border-[var(--sm-text2)]",
+  ok: "bg-[var(--sm-gruen)]",
+};
+
+/** Ergebnis von „Jetzt abgleichen und prüfen“: ein Satz, darunter je Ordner
+ * eine Zeile — grün nur, wenn hier, das NAS und jeder verbundene Rechner mit
+ * demselben Abo nachweislich alles haben. */
+function PruefBericht({ e, laeuft, onZu }: { e: PruefErgebnis; laeuft: boolean; onZu?: () => void }) {
+  const zs = zusammenfassung(e);
+  const ordner = new Map<string, { name: string; punkte: PruefPunkt[] }>();
+  for (const p of e.punkte) {
+    const o = ordner.get(p.folderId) ?? { name: p.ordner, punkte: [] };
+    o.punkte.push(p);
+    ordner.set(p.folderId, o);
+  }
+  const zeilen = [...ordner.values()]
+    .map((o) => ({ ...o, art: o.punkte.reduce<PruefArt>((a, p) => (RANG[p.art] > RANG[a] ? p.art : a), "ok") }))
+    .sort((a, b) => RANG[b.art] - RANG[a.art] || a.name.localeCompare(b.name, "de"));
+  const uhr = new Date(e.zeit).toLocaleTimeString("de-CH", { hour: "2-digit", minute: "2-digit" });
+  return (
+    <div className="mt-3 border border-[var(--sm-linie)] rounded-md" role="status" aria-live="polite">
+      <div className="px-3 py-2 flex items-center gap-2.5 border-b border-[var(--sm-linie)]">
+        {laeuft && e.punkte.length === 0 ? (
+          <>
+            <Loader2 className="size-4 shrink-0 animate-spin text-[var(--sm-blau)]" aria-hidden />
+            <span className="text-[14px] font-semibold">Liest alle Ordner neu ein …</span>
+          </>
+        ) : (
+          <>
+            {laeuft ? (
+              <Loader2 className="size-4 shrink-0 animate-spin text-[var(--sm-blau)]" aria-hidden />
+            ) : (
+              <span aria-hidden className={`size-3 shrink-0 rounded-full ${FARBE[zs.art]}`} />
+            )}
+            <span className="text-[14px] font-semibold">{laeuft ? `Wartet, bis alles angekommen ist — ${zs.satz}` : zs.satz}</span>
+            <span className="sm-zahl text-[12px] text-[var(--sm-text2)]">geprüft {uhr}</span>
+          </>
+        )}
+        {!laeuft && onZu && (
+          <button
+            onClick={onZu}
+            className="ml-auto h-7 px-2.5 rounded-md text-[12px] hover:bg-[var(--sm-flaeche)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--sm-blau)]"
+          >
+            Schliessen
+          </button>
+        )}
+      </div>
+      {zeilen.length > 0 && (
+        <ul className="max-h-72 overflow-y-auto">
+          {zeilen.map((o) => {
+            const schlecht = o.punkte.filter((p) => p.art !== "ok");
+            const gut = o.punkte.filter((p) => p.art === "ok").map((p) => p.wer);
+            return (
+              <li key={o.name} className="px-3 py-1.5 flex items-start gap-2.5 border-b border-[var(--sm-linie-fein)] last:border-b-0">
+                <span aria-hidden className={`mt-1.5 size-2 shrink-0 rounded-full ${FARBE[o.art]}`} />
+                <span className="w-48 shrink-0 truncate text-[13px] font-semibold" dir="auto" title={o.name}>
+                  {o.name}
+                </span>
+                <span className="min-w-0 text-[12px] leading-5">
+                  {schlecht.map((p, i) => (
+                    <span key={i} className="block">
+                      <span className="font-semibold">{p.wer}</span>: {p.text}
+                    </span>
+                  ))}
+                  {gut.length > 0 && (
+                    <span className="block text-[var(--sm-text2)]">
+                      {schlecht.length ? "aktuell: " : "überall aktuell: "}
+                      {gut.join(" · ")}
+                    </span>
+                  )}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
 
 /** Papierkorb dieses Rechners: Grösse je Laufwerk, leeren mit Rückfrage. */
 function PapierkorbAbschnitt() {
@@ -174,6 +262,8 @@ export function Start({
   onEinstellungen,
   onAbgleichen,
   pruefe,
+  pruefErgebnis = null,
+  onPruefErgebnisZu,
 }: {
   bereit: boolean;
   rechnerName: string;
@@ -202,6 +292,9 @@ export function Start({
   /** Alle Ordner hier neu prüfen (Abgleich anstossen) */
   onAbgleichen: () => void;
   pruefe: boolean;
+  /** Ergebnis von „Jetzt abgleichen und prüfen“ (null = noch nicht geprüft) */
+  pruefErgebnis?: PruefErgebnis | null;
+  onPruefErgebnisZu?: () => void;
 }) {
   const ich = spalten.find((s) => s.ich) ?? null;
   const alle = [...projekte, ...plugins];
@@ -279,13 +372,14 @@ export function Start({
           <button
             onClick={onAbgleichen}
             disabled={pruefe || !bereit}
-            title="Alle Ordner auf diesem Rechner neu prüfen — Änderungen gehen sofort los"
+            title="Alle Ordner hier neu einlesen, Änderungen sofort losschicken und prüfen, ob NAS und die anderen Rechner alles haben"
             className="h-8 px-3 rounded-md border border-[var(--sm-linie)] text-[13px] font-semibold inline-flex items-center gap-1.5 hover:bg-[var(--sm-flaeche)] disabled:opacity-50 outline-none focus-visible:ring-2 focus-visible:ring-[var(--sm-blau)]"
           >
             <RefreshCw className={`size-4 ${pruefe ? "animate-spin" : ""}`} aria-hidden />
-            {pruefe ? "Prüft …" : "Jetzt abgleichen"}
+            {pruefe ? "Gleicht ab und prüft …" : "Jetzt abgleichen und prüfen"}
           </button>
           </div>
+          {pruefErgebnis && <PruefBericht e={pruefErgebnis} laeuft={pruefe} onZu={onPruefErgebnisZu} />}
           <p className="sm-zahl mt-1.5 text-[13px] text-[var(--sm-text2)] flex flex-wrap gap-x-4 gap-y-1">
             <span className="inline-flex items-center gap-1">
               <ArrowDown className="size-4" aria-hidden />

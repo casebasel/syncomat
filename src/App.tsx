@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import "./App.css";
@@ -61,6 +61,7 @@ import { useUpdater } from "./lib/updater";
 import { useUpdateAll } from "./lib/updateAll";
 import { useInternFolder } from "./lib/internChannel";
 import { isAboFolderId, useDatenzentrale } from "./lib/datenzentrale";
+import { abgleichenUndPruefen, type PruefErgebnis } from "./lib/abgleichPruefung";
 import { useAboAusfuehrung, useGeraeteRolle } from "./lib/abo";
 import { useStatusDatei } from "./lib/statusDatei";
 import { aboBeenden, alleHabenAlles, inhaltResteAufraeumen, istInhaltOrdner, setzeNasGeraete, setzeVeraltet } from "./lib/nasProjekte";
@@ -458,11 +459,20 @@ function App() {
     invitePurgeExpired().catch((e) => console.warn("[invites] purge failed", e));
   }, []);
 
+  // „Jetzt abgleichen und prüfen“: scannen, dann prüfen, bis alles angekommen
+  // ist (oder 3 min um sind) — Ergebnis auf der Startseite (17.12.2026).
+  const modellRef = useRef({ spalten: uebersicht.spalten, zeilen: [...uebersicht.projekte, ...uebersicht.plugins] });
+  modellRef.current = { spalten: uebersicht.spalten, zeilen: [...uebersicht.projekte, ...uebersicht.plugins] };
+  const [pruefErgebnis, setPruefErgebnis] = useState<PruefErgebnis | null>(null);
   const onScan = async () => {
-    if (!endpoint || folders.length === 0) return;
+    if (!endpoint || folders.length === 0 || scanning) return;
     setScanning(true);
     try {
-      await scanAllFolders(endpoint, folders);
+      if (!myID) {
+        await scanAllFolders(endpoint, folders);
+        return;
+      }
+      await abgleichenUndPruefen(endpoint, folders, myID, updateAll.noChannel, () => modellRef.current, setPruefErgebnis);
     } catch (e) {
       console.error("[syncomat] scan failed", e);
     } finally {
@@ -778,6 +788,8 @@ function App() {
                 onEinstellungen={() => setAnsicht("einstellungen")}
                 onAbgleichen={() => void onScan()}
                 pruefe={scanning}
+                pruefErgebnis={pruefErgebnis}
+                onPruefErgebnisZu={() => setPruefErgebnis(null)}
               />
             ) : ansicht === "ordner" && !panel ? (
               <OrdnerAnAlle

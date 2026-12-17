@@ -7,6 +7,8 @@ import {
   getFolderIgnores,
   getFolderStatus,
   getRemoteCompletion,
+  getConfig,
+  putFolder,
   type Config,
   type Connection,
   type DeviceID,
@@ -55,7 +57,20 @@ export type Zelle = {
   /** Das NAS führt dieses Abo nicht mehr (Projekt dort gelöscht): die Dateien
    * hier sind die letzte Kopie. Löschen über syncomat bleibt verweigert. */
   verwaist?: boolean;
+  /** Seit wann (ms) dieser Rechner beim Laden nicht vorankommt (nur live
+   * geprüfte Gegenstellen). */
+  haengt?: number;
+  /** Was der Gegenstelle noch fehlt (live, aus Syncthing). */
+  offenDateien?: number;
+  offenBytes?: number;
+  /** Das NAS übernimmt den Stand von hier nicht (kommt seit `seit` nicht
+   * voran). 17.12.2026: volle Quota auf dem NAS — Scrubs.umap kam nie auf den
+   * i9, angezeigt wurde nur „lädt 98 %“. */
+  nasHaengt?: { seit: number; dateien: number; bytes: number };
 };
+
+/** Kommt eine Gegenstelle so lange nicht voran, gilt sie als hängend. */
+export const HAENGT_MS = 10 * 60_000;
 
 /** Text für ein Abo, das das NAS nicht mehr führt (24.11.2026, stage-system). */
 export const VERWAIST_TEXT = "nicht mehr auf dem NAS — letzte Kopie hier";
@@ -158,7 +173,8 @@ export function zeilenStand(z: Zeile): ZeilenStand {
 }
 
 /** Braucht diese Zelle Aufmerksamkeit? (angehalten, Konflikte, Dateifehler) */
-export const zelleStoerung = (z: Zelle) => z.zustand === "angehalten" || (z.konflikte ?? 0) > 0 || (z.dateifehler ?? 0) > 0;
+export const zelleStoerung = (z: Zelle) =>
+  z.zustand === "angehalten" || (z.konflikte ?? 0) > 0 || (z.dateifehler ?? 0) > 0 || !!z.nasHaengt || !!z.haengt;
 
 /** Prozent grob runden, damit die Notiz nicht bei jedem Byte neu geschrieben wird. */
 const grob = (z: Zelle): Zelle => (z.prozent != null ? { ...z, prozent: Math.floor(z.prozent / 10) * 10 } : z);
@@ -204,6 +220,10 @@ export function useUebersicht({
   const [zuletzt, setZuletzt] = useState<Record<DeviceID, number>>({});
   const [geaendert, setGeaendert] = useState<Record<string, number>>({});
   const konfliktVorherRef = useRef<Record<string, number>>({});
+  /** Letzter Rest je Ordner|Gegenstelle und seit wann er gleich ist. */
+  const fortschrittRef = useRef<Record<string, { sig: string; seit: number }>>({});
+  /** Schon gemeldete NAS-Hänger (nur einmal benachrichtigen). */
+  const nasGemeldetRef = useRef<Set<string>>(new Set());
   const lastNoteRef = useRef("");
   /** Zuletzt geschrieben (ms) — die Notiz wird spätestens alle 10 min erneuert,
    * damit andere sehen, dass dieser Rechner läuft (auch ohne direkte
@@ -321,21 +341,39 @@ export function useUebersicht({
     let cancelled = false;
     const run = async () => {
       const next: Record<string, Record<DeviceID, Zelle>> = {};
+      const jetzt = Date.now();
+      const gesehen = new Set<string>();
       for (const f of folders) {
         const z: Record<DeviceID, Zelle> = {};
         for (const d of f.devices) {
           if (d.deviceID === myID) continue;
           const c = await getRemoteCompletion(ep, f.id, d.deviceID).catch(() => null);
           if (!c || c.remoteState === "notSharing") z[d.deviceID] = { zustand: "nicht" };
-          else if (c.remoteState === "valid")
-            z[d.deviceID] =
-              c.completion >= 100 && c.needItems === 0
-                ? { zustand: "aktuell" }
-                : { zustand: "laedt", prozent: Math.floor(c.completion) };
-          else z[d.deviceID] = { zustand: "unbekannt", offline: true };
+          else if (c.remoteState === "valid") {
+            if (c.completion >= 100 && c.needItems === 0) {
+              z[d.deviceID] = { zustand: "aktuell" };
+            } else {
+              // Kommt die Gegenstelle voran? Gleicher Rest über HAENGT_MS = hängt
+              // (z. B. NAS voll: es nimmt nichts an, meldet aber weiter „lädt“).
+              const k = `${f.id}|${d.deviceID}`;
+              const sig = `${c.needItems}:${c.needBytes ?? ""}:${c.needDeletes}`;
+              const alt = fortschrittRef.current[k];
+              const seit = alt && alt.sig === sig ? alt.seit : jetzt;
+              fortschrittRef.current[k] = { sig, seit };
+              gesehen.add(k);
+              z[d.deviceID] = {
+                zustand: "laedt",
+                prozent: Math.floor(c.completion),
+                ...(jetzt - seit >= HAENGT_MS ? { haengt: seit } : {}),
+                ...(c.needItems ? { offenDateien: c.needItems } : {}),
+                ...(c.needBytes ? { offenBytes: c.needBytes } : {}),
+              };
+            }
+          } else z[d.deviceID] = { zustand: "unbekannt", offline: true };
         }
         next[f.id] = z;
       }
+      for (const k of Object.keys(fortschrittRef.current)) if (!gesehen.has(k)) delete fortschrittRef.current[k];
       if (!cancelled) setRemote(next);
     };
     void run();
@@ -504,6 +542,13 @@ export function useUebersicht({
           };
           continue;
         }
+        // Hängt das NAS bei diesem Ordner? (nimmt den Stand von hier nicht an)
+        const nasZelle = z.hier
+          ? z.hier.devices
+              .filter((d) => ohneSyncomat.has(d.deviceID))
+              .map((d) => remote[z.folderId]?.[d.deviceID])
+              .find((c) => c?.haengt)
+          : undefined;
         z.zellen[sp.id] = z.hier
           ? {
               ...zelleAusStatus(status[z.folderId] ?? null, z.hier),
@@ -511,6 +556,9 @@ export function useUebersicht({
               ...(auswahlHier[z.folderId] ? { auswahl: auswahlHier[z.folderId]! } : {}),
               ...(ungesichert[z.folderId] ? { ungesichert: ungesichert[z.folderId] } : {}),
               ...(konflikte[z.folderId] ? { konflikte: konflikte[z.folderId] } : {}),
+              ...(nasZelle
+                ? { nasHaengt: { seit: nasZelle.haengt!, dateien: nasZelle.offenDateien ?? 0, bytes: nasZelle.offenBytes ?? 0 } }
+                : {}),
             }
           : { zustand: "nicht" };
         continue;
@@ -562,6 +610,79 @@ export function useUebersicht({
 
   const erledigtVon: Record<DeviceID, WunschErgebnis[]> = {};
   for (const n of Object.values(notizen)) if (n.wuensche_erledigt) erledigtVon[n.by] = n.wuensche_erledigt;
+
+  // NAS hängt → einmal laut melden (nicht nur ein Zeichen in der Übersicht).
+  const nasHaengtBei = sortiert.filter((z) => myID && z.zellen[myID]?.nasHaengt);
+  const nasHaengtKey = nasHaengtBei.map((z) => z.folderId).join(",");
+  useEffect(() => {
+    const jetztHaengend = new Set(nasHaengtBei.map((z) => z.folderId));
+    for (const z of nasHaengtBei) {
+      if (nasGemeldetRef.current.has(z.folderId)) continue;
+      nasGemeldetRef.current.add(z.folderId);
+      const h = z.zellen[myID!]!.nasHaengt!;
+      void notify(
+        `NAS übernimmt „${z.name}“ nicht`,
+        `${h.dateien} Datei(en) von hier kommen seit ${Math.round((Date.now() - h.seit) / 60_000)} min nicht an — die anderen Rechner bekommen sie nicht. NAS prüfen (Platz/Quota).`,
+      );
+    }
+    for (const id of [...nasGemeldetRef.current]) if (!jetztHaengend.has(id)) nasGemeldetRef.current.delete(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [nasHaengtKey]);
+
+  // ── Direkter Abgleich zwischen Rechnern mit demselben Abo ──
+  //
+  // Marlon 17.12.2026: Seit der Datenzentrale lief ein Projekt nur noch
+  // Rechner ↔ NAS. Hing das NAS (Quota voll), kam nichts mehr an. Jetzt teilt
+  // jeder Rechner seine Abo-Ordner ZUSÄTZLICH direkt mit den gekoppelten
+  // Rechnern, die laut ihrer frischen Notiz dasselbe Projekt abonniert haben.
+  // Das NAS bleibt eingetragen. Entfernt wird ein Rechner nur, wenn seine
+  // frische Notiz das Abo nicht mehr führt — nie das NAS, nie auf Verdacht.
+  const meshPlan: { id: string; plus: DeviceID[]; minus: DeviceID[] }[] = [];
+  if (myID) {
+    const gekoppelt = new Set((config?.devices ?? []).map((d) => d.deviceID));
+    for (const f of folders.filter((x) => isAboFolderId(x.id) && !x.paused)) {
+      const drin = new Set(f.devices.map((d) => d.deviceID));
+      const plus: DeviceID[] = [];
+      const minus: DeviceID[] = [];
+      for (const n of Object.values(notizen)) {
+        if (n.by === myID || ohneSyncomat.has(n.by) || !gekoppelt.has(n.by)) continue;
+        if (Date.now() - n.at >= NOTIZ_ALT_MS) continue;
+        const hat = (n.abos ?? []).some((a) => a.folder_id === f.id);
+        if (hat && !drin.has(n.by)) plus.push(n.by);
+        // Leere Liste = Rechner startet gerade (Konfiguration noch nicht da) —
+        // daraus nie ein Entfernen ableiten.
+        if (!hat && drin.has(n.by) && (n.abos ?? []).length > 0) minus.push(n.by);
+      }
+      if (plus.length || minus.length) meshPlan.push({ id: f.id, plus: plus.sort(), minus: minus.sort() });
+    }
+  }
+  const meshKey = JSON.stringify(meshPlan);
+  useEffect(() => {
+    if (!ep || !ready || !myID || meshPlan.length === 0) return;
+    let cancelled = false;
+    (async () => {
+      for (const p of meshPlan) {
+        if (cancelled) return;
+        try {
+          // Frisch lesen — nie einen veralteten Ordner zurückschreiben.
+          const fresh = (await getConfig(ep)).folders.find((x) => x.id === p.id);
+          if (!fresh) continue;
+          const weg = new Set(p.minus.filter((id) => !ohneSyncomat.has(id) && id !== myID));
+          const devices = fresh.devices.filter((d) => !weg.has(d.deviceID));
+          for (const id of p.plus) if (!devices.some((d) => d.deviceID === id)) devices.push({ deviceID: id });
+          if (devices.length === fresh.devices.length && devices.every((d, i) => d.deviceID === fresh.devices[i]?.deviceID)) continue;
+          await putFolder(ep, { ...fresh, devices });
+          console.info(`[mesh] ${p.id}: +${p.plus.map((x) => x.slice(0, 7)).join(",")} -${[...weg].map((x) => x.slice(0, 7)).join(",")}`);
+        } catch (e) {
+          console.warn(`[mesh] ${p.id}`, e);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ep?.url, ep?.api_key, ready, myID, meshKey]);
 
   return {
     erledigtVon,

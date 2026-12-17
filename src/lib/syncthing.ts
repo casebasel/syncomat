@@ -307,7 +307,7 @@ export const getFolderStatus = (ep: Endpoint, id: FolderID) =>
 /** Abgleich-Stand eines Ordners auf einem anderen Gerät. `remoteState`:
  * "valid" | "paused" | "notSharing" | "unknown" (Syncthing 2). */
 export const getRemoteCompletion = (ep: Endpoint, id: FolderID, device: DeviceID) =>
-  api<{ completion: number; needItems: number; needDeletes: number; remoteState?: string }>(
+  api<{ completion: number; needItems: number; needDeletes: number; needBytes?: number; remoteState?: string }>(
     ep,
     `/rest/db/completion?folder=${encodeURIComponent(id)}&device=${encodeURIComponent(device)}`,
   );
