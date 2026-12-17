@@ -82,7 +82,7 @@ jobs:
             echo "attempt $i: $URL"
             if curl -fL --connect-timeout 30 --max-time 300 -o "$NSIS_DIR/nsis-3.11.zip" "$URL"; then
               echo "✓ downloaded, extracting…"
-              (cd "$NSIS_DIR" && unzip -oq nsis-3.11.zip)
+              (cd "$NSIS_DIR" && if command -v unzip >/dev/null 2>&1; then unzip -oq nsis-3.11.zip; else /c/Windows/System32/tar.exe -xf nsis-3.11.zip; fi)
               break
             fi
             echo "  failed, sleeping $((i*30))s before retry"

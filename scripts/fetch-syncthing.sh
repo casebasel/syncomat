@@ -59,7 +59,15 @@ for entry in "${TARGETS[@]}"; do
     exit 1
   fi
   echo "  Unzipping → $target"
-  unzip -q "$tmp/$archive" -d "$tmp"
+  # windows-2025-Runner haben seit Dez. 2026 kein unzip mehr → tar (bsdtar kann zip).
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q "$tmp/$archive" -d "$tmp"
+  elif [ -x /c/Windows/System32/tar.exe ]; then
+    # Windows-tar (bsdtar); das GNU-tar von Git-Bash kann kein zip.
+    /c/Windows/System32/tar.exe -xf "$(cygpath -w "$tmp/$archive")" -C "$(cygpath -w "$tmp")"
+  else
+    python3 -m zipfile -e "$tmp/$archive" "$tmp"
+  fi
   cp "$tmp/syncthing-${platform}-${VERSION}/$binname" "$out"
   chmod +x "$out"
   if [[ "$target" == *darwin* ]]; then
